@@ -1,0 +1,76 @@
+' ===== Script "RunReport" on template $ShiftReport =====
+' Trigger: OnTrue   Expression: me.Refresh      Runs asynchronously: YES
+' Calls TrainingDB.dbo.GetShiftReport (data comes from the HISTORIAN) for the last HoursBack hours
+' and fills one row per pump into UDA arrays (index 1..10).
+'
+' UDAs:
+'   Refresh     Boolean        User writeable   (the button)
+'   HoursBack   Integer        User writeable   (config value 8 = one shift)
+'   PumpNames   String  [10]   Calculated
+'   Starts      Integer [10]   Calculated
+'   RunMinutes  Float   [10]   Calculated
+'   DataStatus  String  [10]   Calculated
+'   RowCount    Integer        Calculated
+'   Period      String         Calculated
+'   LastResult  String         Calculated
+'
+' New ideas: OnTrue trigger, System.DateTime, UDA arrays (start at 1), FOR loop, WHILE rdr.Read() for many rows.
+
+dim conn as System.Data.SqlClient.SqlConnection;
+dim cmd as System.Data.SqlClient.SqlCommand;
+dim p as System.Data.SqlClient.SqlParameter;
+dim rdr as System.Data.SqlClient.SqlDataReader;
+dim hours as integer;
+dim shiftStart as System.DateTime;
+dim shiftEnd as System.DateTime;
+dim row as integer;
+dim i as integer;
+
+' 1) The time window: from (now - HoursBack) until now
+hours = me.HoursBack;
+if hours < 1 then
+    hours = 8;
+endif;
+shiftEnd = System.DateTime.Now;
+shiftStart = shiftEnd.AddHours(-hours);
+
+' 2) Clear the old report
+for i = 1 to 10
+    me.PumpNames[i] = "";
+    me.Starts[i] = 0;
+    me.RunMinutes[i] = 0;
+    me.DataStatus[i] = "";
+next;
+
+' 3) Ask SQL for the report and copy every row into the arrays
+conn = new System.Data.SqlClient.SqlConnection("Server=localhost;Database=TrainingDB;Integrated Security=True;Connect Timeout=5;");
+try
+    conn.Open();
+    cmd = new System.Data.SqlClient.SqlCommand("dbo.GetShiftReport", conn);
+    cmd.CommandType = System.Data.CommandType.StoredProcedure;
+    p = cmd.Parameters.AddWithValue("@ShiftStart", shiftStart);
+    p = cmd.Parameters.AddWithValue("@ShiftEnd", shiftEnd);
+    rdr = cmd.ExecuteReader();
+
+    row = 0;
+    while rdr.Read() and row < 10
+        row = row + 1;
+        me.PumpNames[row]  = rdr.GetString(0);
+        me.Starts[row]     = rdr.GetInt32(1);
+        me.RunMinutes[row] = rdr.GetDouble(2);
+        me.DataStatus[row] = rdr.GetString(3);
+    endwhile;
+    rdr.Close();
+
+    me.RowCount = row;
+    me.Period = shiftStart.ToString("dd/MM HH:mm") + " -> " + shiftEnd.ToString("dd/MM HH:mm");
+    me.LastResult = "OK - " + row + " pumps";
+catch
+    me.LastResult = "ERROR: " + error.Message;
+    LogError("ShiftReport failed: " + error.Message);
+endtry;
+
+conn.Close();
+
+' 4) Release the button so it can be pressed again
+me.Refresh = false;

@@ -1,0 +1,73 @@
+' ===== Script "LogPumpEvent" on template $PumpEventLogger =====
+' Trigger: DataChange   Expression: me.PumpRunning
+' Writes START / STOP of a pump into TrainingDB.dbo.PumpEvents
+' UDAs: PumpName   (String,  User writeable)  -> config value per instance, e.g. PUMP_01
+'       PumpRunning(Boolean, User writeable)  -> Input extension, source e.g. PUMP_01.RUNNING
+'       LastResult (String,  Calculated)
+'       Ready      (Boolean, Calculated)
+'       LastEvent  (String,  Calculated)
+'
+' v4: Calculated UDAs start with quality "Initializing" after every deploy/restart until a script writes them.
+'     Reading them in an IF while Initializing does not give a clean False/"" (v3 bug: startup STOP still written).
+'     Fix: copy Ready / LastEvent into local dim variables with safe defaults, only if their quality is Good.
+'
+' Rules:
+'   - Bad quality (comms down)        -> write nothing
+'   - First Good value after startup  -> only remember the state (no fake STOP/START)
+'   - Same state as last time         -> write nothing (e.g. comms come back, pump still running)
+'   - Real change                     -> write START / STOP
+
+dim conn as System.Data.SqlClient.SqlConnection;
+dim cmd as System.Data.SqlClient.SqlCommand;
+dim p as System.Data.SqlClient.SqlParameter;
+dim rows as integer;
+dim pumpName as string;
+dim eventType as string;
+dim isReady as boolean;
+dim lastEvt as string;
+
+' Safe copies of our own state (Initializing = not ready yet, no last event)
+isReady = false;
+lastEvt = "";
+if IsGood(me.Ready) then
+    isReady = me.Ready;
+endif;
+if IsGood(me.LastEvent) then
+    lastEvt = me.LastEvent;
+endif;
+
+if IsGood(me.PumpRunning) then
+
+    if me.PumpRunning then
+        eventType = "START";
+    else
+        eventType = "STOP";
+    endif;
+
+    if not isReady then
+        me.Ready = true;
+        me.LastEvent = eventType;
+        me.LastResult = "Startup - state is " + eventType;
+    elseif eventType == lastEvt then
+        me.LastResult = "Same state - skipped";
+    else
+        pumpName = me.PumpName;
+        conn = new System.Data.SqlClient.SqlConnection("Server=localhost;Database=TrainingDB;Integrated Security=True;Connect Timeout=5;");
+        try
+            conn.Open();
+            cmd = new System.Data.SqlClient.SqlCommand("INSERT INTO dbo.PumpEvents (PumpName, EventType) VALUES (@Pump, @Event);", conn);
+            p = cmd.Parameters.AddWithValue("@Pump", pumpName);
+            p = cmd.Parameters.AddWithValue("@Event", eventType);
+            rows = cmd.ExecuteNonQuery();
+            me.LastEvent = eventType;
+            me.LastResult = "OK - " + eventType;
+        catch
+            me.LastResult = "ERROR: " + error.Message;
+            LogError("LogPumpEvent failed for " + pumpName + ": " + error.Message);
+        endtry;
+        conn.Close();
+    endif;
+
+else
+    me.LastResult = "Bad quality - skipped";
+endif;

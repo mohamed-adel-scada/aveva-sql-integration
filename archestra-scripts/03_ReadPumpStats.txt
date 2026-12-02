@@ -1,0 +1,43 @@
+' ===== Script "ReadPumpStats" on template $PumpEventLogger =====
+' Trigger: Periodic   Period: 00:00:30
+' Calls stored procedure TrainingDB.dbo.GetPumpStatsToday @Pump and reads ONE row with 3 columns:
+'   0 = Starts (int)  ->  me.StartsToday     (Integer, Calculated)
+'   1 = RunMinutes (float) -> me.RunMinutesToday (Float, Calculated)   NEW UDA
+'   2 = LastStart (text "HH:MM:SS" or "-") -> me.LastStartTime (String, Calculated)   NEW UDA
+'
+' New ideas vs W2·D2:
+'   - ExecuteReader + rdr.Read() = read rows/columns (ExecuteScalar only gives one value)
+'   - CommandType.StoredProcedure = call a saved query by name instead of writing SQL in the script
+'
+' Stored procedure (see sql/02_GetPumpStatsToday.sql):
+'   CREATE OR ALTER PROCEDURE dbo.GetPumpStatsToday @Pump NVARCHAR(100) AS ...
+'   (LEAD() pairs each START with the next event; open START counts until now; ISNULL so it never returns NULL)
+
+dim conn as System.Data.SqlClient.SqlConnection;
+dim cmd as System.Data.SqlClient.SqlCommand;
+dim p as System.Data.SqlClient.SqlParameter;
+dim rdr as System.Data.SqlClient.SqlDataReader;
+dim pumpName as string;
+
+pumpName = me.PumpName;
+
+conn = new System.Data.SqlClient.SqlConnection("Server=localhost;Database=TrainingDB;Integrated Security=True;Connect Timeout=5;");
+
+try
+    conn.Open();
+    cmd = new System.Data.SqlClient.SqlCommand("dbo.GetPumpStatsToday", conn);
+    cmd.CommandType = System.Data.CommandType.StoredProcedure;
+    p = cmd.Parameters.AddWithValue("@Pump", pumpName);
+    rdr = cmd.ExecuteReader();
+    if rdr.Read() then
+        me.StartsToday = rdr.GetInt32(0);
+        me.RunMinutesToday = rdr.GetDouble(1);
+        me.LastStartTime = rdr.GetString(2);
+    endif;
+    rdr.Close();
+catch
+    me.LastResult = "READ ERROR: " + error.Message;
+    LogError("ReadPumpStats failed for " + pumpName + ": " + error.Message);
+endtry;
+
+conn.Close();

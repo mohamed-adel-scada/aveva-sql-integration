@@ -1,0 +1,32 @@
+' ===== Script "LogToSql" on template $SqlLogger =====
+' Trigger: DataChange   Expression: me.Value
+' Writes every change of me.Value into TrainingDB.dbo.ProductionLog
+
+dim conn as System.Data.SqlClient.SqlConnection;
+dim cmd as System.Data.SqlClient.SqlCommand;
+dim p as System.Data.SqlClient.SqlParameter;
+dim rows as integer;
+dim tagName as string;
+dim val as float;
+
+' Copy attribute values into plain local variables first.
+' Passing me.Value straight to AddWithValue sends an ArchestrA reference object,
+' which SqlClient can't map to a SQL type ("No mapping exists from object type ...ExternalReference").
+tagName = me.Tagname + ".Value";
+val = me.Value;
+
+conn = new System.Data.SqlClient.SqlConnection("Server=localhost;Database=TrainingDB;Integrated Security=True;Connect Timeout=5;");
+
+try
+    conn.Open();
+    cmd = new System.Data.SqlClient.SqlCommand("INSERT INTO dbo.ProductionLog (TagName, Value) VALUES (@Tag, @Val);", conn);
+    p = cmd.Parameters.AddWithValue("@Tag", tagName);
+    p = cmd.Parameters.AddWithValue("@Val", val);
+    rows = cmd.ExecuteNonQuery();
+    me.LastResult = "OK - rows: " + rows;
+catch
+    me.LastResult = "ERROR: " + error.Message;
+    LogError("LogToSql failed: " + error.Message);
+endtry;
+
+conn.Close();
